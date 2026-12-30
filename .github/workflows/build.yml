@@ -17,14 +17,20 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
 
-      - name: Create Android project
+      - name: Create Android project without touching lib
         run: |
           flutter create --project-name rent_manager --org com.example --platforms=android .
+          git checkout -- lib/main.dart pubspec.yaml
           flutter pub get
           flutter build apk --release
 
