@@ -1,10 +1,78 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const RentApp());
 }
+
+// ==================== مدل دستگاه ====================
+
+class Device {
+  final int? id;
+  String name;
+  String serial;
+  String status;
+
+  Device({this.id, required this.name, required this.serial, this.status = 'available'});
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'name': name,
+    'serial': serial,
+    'status': status,
+  };
+
+  factory Device.fromMap(Map<String, dynamic> m) => Device(
+    id: m['id'],
+    name: m['name'],
+    serial: m['serial'],
+    status: m['status'],
+  );
+}
+
+// ==================== دیتابیس ====================
+
+class DB {
+  static final DB instance = DB._();
+  DB._();
+  static Database? _db;
+
+  Future<Database> get database async {
+    _db ??= await _init();
+    return _db!;
+  }
+
+  Future<Database> _init() async {
+    final path = join(await getDatabasesPath(), 'rent_manager.db');
+    return openDatabase(path, version: 1, onCreate: (db, v) async {
+      await db.execute('''
+        CREATE TABLE devices(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT,
+          serial TEXT,
+          status TEXT
+        )
+      ''');
+    });
+  }
+
+  Future<int> insert(String table, Map<String, dynamic> data) async =>
+      (await database).insert(table, data);
+
+  Future<List<Map<String, dynamic>>> query(String table) async =>
+      (await database).query(table, orderBy: 'id DESC');
+
+  Future<int> update(String table, Map<String, dynamic> data, int id) async =>
+      (await database).update(table, data, where: 'id=?', whereArgs: [id]);
+
+  Future<int> delete(String table, int id) async =>
+      (await database).delete(table, where: 'id=?', whereArgs: [id]);
+}
+
+// ==================== اپلیکیشن ====================
 
 class RentApp extends StatelessWidget {
   const RentApp({super.key});
@@ -34,7 +102,13 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
-  final _pages = const [DashboardScreen(), DevicesScreen(), CustomersScreen(), RentalsScreen()];
+  final _pages = const [
+    DashboardScreen(),
+    DevicesScreen(),
+    CustomersScreen(),
+    RentalsScreen(),
+  ];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -53,6 +127,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+// ==================== داشبورد ====================
+
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
   @override
@@ -64,16 +140,151 @@ class DashboardScreen extends StatelessWidget {
   }
 }
 
-class DevicesScreen extends StatelessWidget {
+// ==================== دستگاه‌ها ====================class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
+  @override
+  State<DevicesScreen> createState() => _DevicesScreenState();
+}
+
+class _DevicesScreenState extends State<DevicesScreen> {
+  List<Device> _devices = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final rows = await DB.instance.query('devices');
+    setState(() {
+      _devices = rows.map((e) => Device.fromMap(e)).toList();
+    });
+  }
+
+  Future<void> _addEdit([Device? device]) async {
+    final nameCtrl = TextEditingController(text: device?.name);
+    final serialCtrl = TextEditingController(text: device?.serial);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(device == null ? 'افزودن دستگاه' : 'ویرایش دستگاه'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'نام دستگاه'),
+            ),
+            TextField(
+              controller: serialCtrl,
+              decoration: const InputDecoration(labelText: 'سریال'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('ذخیره'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true && nameCtrl.text.isNotEmpty) {
+      if (device == null) {
+        await DB.instance.insert('devices', {
+          'name': nameCtrl.text,
+          'serial': serialCtrl.text,
+          'status': 'available',
+        });
+      } else {
+        await DB.instance.update(
+          'devices',
+          {
+            'name': nameCtrl.text,
+            'serial': serialCtrl.text,
+            'status': device.status,
+          },
+          device.id!,
+        );
+      }
+      _load();
+    }
+  }
+
+  Future<void> _delete(Device device) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('حذف دستگاه'),
+        content: Text('«${device.name}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('خیر'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('بله'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true) {
+      await DB.instance.delete('devices', device.id!);
+      _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('دستگاه‌ها')),
-      body: const Center(child: Text('لیست دستگاه‌ها')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _addEdit(),
+        child: const Icon(Icons.add),
+      ),
+      body: _devices.isEmpty
+          ? const Center(child: Text('دستگاهی ثبت نشده'))
+          : ListView.builder(
+              itemCount: _devices.length,
+              itemBuilder: (_, i) {
+                final d = _devices[i];
+                return Card(
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.inventory_2,
+                      color: d.status == 'available' ? Colors.green : Colors.orange,
+                    ),
+                    title: Text(d.name),
+                    subtitle: Text('سریال: ${d.serial}'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(onPressed: () => _addEdit(d),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete),
+                          onPressed: () => _delete(d),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 }
+
+// ==================== مشتریان (فعلاً ساده) ====================
 
 class CustomersScreen extends StatelessWidget {
   const CustomersScreen({super.key});
@@ -81,10 +292,12 @@ class CustomersScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('مشتریان')),
-      body: const Center(child: Text('لیست مشتریان')),
+      body: const Center(child: Text('لیست مشتریان (به‌زودی)')),
     );
   }
 }
+
+// ==================== قراردادها (فعلاً ساده) ====================
 
 class RentalsScreen extends StatelessWidget {
   const RentalsScreen({super.key});
@@ -92,8 +305,8 @@ class RentalsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('قراردادها')),
-      body: const Center(child: Text('لیست قراردادها')),
+      body: const Center(child: Text('لیست قراردادها (به‌زودی)')),
     );
   }
 }
-
+                          icon: const Icon(Icons.edit),
