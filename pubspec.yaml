@@ -12,6 +12,6 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   sqflite: ^2.3.3
- 
+
 flutter:
   uses-material-design: true
